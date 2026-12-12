@@ -1,0 +1,62 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Standard GitHub-hosted macOS runners are free for public repositories.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Unpack the source project
+        run: |
+          test -f LiveTranslatePiP-source.zip || { echo 'Upload LiveTranslatePiP-source.zip to the repository root first.'; exit 1; }
+          mkdir -p "$RUNNER_TEMP/source"
+          unzip -q LiveTranslatePiP-source.zip -d "$RUNNER_TEMP/source"
+          test -d "$RUNNER_TEMP/source/LiveTranslatePiP/LiveTranslatePiP.xcodeproj" || {
+            echo 'The expected Xcode project was not found in the ZIP.'
+            find "$RUNNER_TEMP/source" -maxdepth 4 -print
+            exit 1
+          }
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project "$RUNNER_TEMP/source/LiveTranslatePiP/LiveTranslatePiP.xcodeproj" \
+            -scheme LiveTranslatePiP \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/LiveTranslatePiP.app"
+          test -d "$APP" || { echo 'Build did not produce the expected .app'; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/LiveTranslatePiP.app"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$GITHUB_WORKSPACE/LiveTranslatePiP-unsigned.ipa" Payload
+          unzip -l "$GITHUB_WORKSPACE/LiveTranslatePiP-unsigned.ipa" | head -30
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveTranslatePiP-unsigned-IPA
+          path: LiveTranslatePiP-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
